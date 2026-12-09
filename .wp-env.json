@@ -1,0 +1,13 @@
+{
+    "core": null,
+    "phpVersion": "8.4",
+    "plugins": [
+        ".",
+        "https://downloads.wordpress.org/plugin/relevanssi.latest-stable.zip",
+        "https://downloads.wordpress.org/plugin/polylang.latest-stable.zip"
+    ],
+    "config": {
+        "WP_MEMORY_LIMIT": "512M",
+        "WP_MAX_MEMORY_LIMIT": "512M"
+    }
+}

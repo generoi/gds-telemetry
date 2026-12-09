@@ -1,0 +1,61 @@
+{
+    "name": "generoi/gds-telemetry",
+    "type": "wordpress-muplugin",
+    "license": "MIT",
+    "description": "Privacy-safe aggregate telemetry for WordPress sites (AI agent search, site search, Gravity Forms counts) with pluggable providers",
+    "homepage": "https://github.com/generoi/gds-telemetry",
+    "authors": [
+        {
+            "name": "Genero",
+            "email": "info@genero.fi"
+        }
+    ],
+    "repositories": [
+        {
+            "type": "composer",
+            "url": "https://generoi.github.io/packagist/",
+            "only": ["generoi/gravityforms"]
+        },
+        {
+            "type": "vcs",
+            "url": "https://github.com/generoi/gds-llms.git"
+        }
+    ],
+    "require": {
+        "php": ">=8.4"
+    },
+    "require-dev": {
+        "generoi/gds-llms": "dev-feat/search-handled-action",
+        "generoi/gravityforms": "^2.0 || ^3.0",
+        "laravel/pint": "^1.17",
+        "phpstan/phpstan": "^2.2",
+        "phpunit/phpunit": "^9.0",
+        "szepeviktor/phpstan-wordpress": "^2.0",
+        "wp-phpunit/wp-phpunit": "^7.0",
+        "wpsyntex/polylang-stubs": "^3.4",
+        "yoast/phpunit-polyfills": "^2.0"
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "autoload": {
+        "psr-4": {
+            "GeneroWP\\Telemetry\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "GeneroWP\\Telemetry\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "lint": "pint --test",
+        "lint:fix": "pint",
+        "test": "phpunit",
+        "test:wp-env": "pnpm exec wp-env run tests-cli --env-cwd=wp-content/plugins/gds-telemetry php -d memory_limit=1024M vendor/bin/phpunit",
+        "test:plugins": "bash tests/run-plugins.sh",
+        "stan": "./vendor/bin/phpstan analyse --memory-limit=1G"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

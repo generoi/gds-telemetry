@@ -1,0 +1,15 @@
+includes:
+    - vendor/szepeviktor/phpstan-wordpress/extension.neon
+
+parameters:
+    level: 6
+    paths:
+        - src
+        - gds-telemetry.php
+    # Gravity Forms and gds-llms are dev dependencies for the tests; every
+    # collector that uses them is guarded or hooked via actions.
+    scanDirectories:
+        - vendor/generoi/gravityforms
+        - vendor/generoi/gds-llms/src
+    stubFiles:
+        - vendor/wpsyntex/polylang-stubs/polylang-stubs.php
