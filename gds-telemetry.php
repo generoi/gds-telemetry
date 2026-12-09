@@ -4,7 +4,7 @@
 Plugin Name:  GDS Telemetry
 Plugin URI:   https://github.com/generoi/gds-telemetry
 Description:  Privacy-safe aggregate telemetry for WordPress sites (AI agent search, site search, Gravity Forms counts) with pluggable providers
-Version:      0.1.0
+Version:      0.1.1
 Author:       Genero
 Author URI:   https://genero.fi/
 License:      MIT

@@ -68,7 +68,7 @@ final class AktioProvider implements Provider
         }
 
         $args = [
-            'timeout' => 10,
+            'timeout' => 25,
             'redirection' => 0,
             'headers' => [
                 'Content-Type' => 'application/json; charset=utf-8',

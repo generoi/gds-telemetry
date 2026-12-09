@@ -4,7 +4,7 @@ namespace GeneroWP\Telemetry;
 
 final class Config
 {
-    public const VERSION = '0.1.0';
+    public const VERSION = '0.1.1';
 
     public const DEFAULT_CARDINALITY_CAP = 500;
 
