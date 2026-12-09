@@ -5,8 +5,9 @@ namespace GeneroWP\Telemetry;
 /**
  * Pure PII scrubber and dimension normalizer.
  *
- * Ensures no email address, phone number, long numeric ID, UUID, query string
- * or opaque token leaves WordPress in search queries or paths.
+ * Ensures no email address, phone number, Finnish personal identity code
+ * (henkilötunnus), long numeric ID, UUID, query string or opaque token leaves
+ * WordPress in search queries or paths.
  */
 final class Scrub
 {
@@ -18,11 +19,20 @@ final class Scrub
 
     private const UUID_RE = '/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i';
 
+    /** Finnish henkilötunnus (DDMMYY + century sign -/+/A-F/U-Y + 3 digits + check char). */
+    private const FI_HETU_RE = '/\b(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])\d{2}[-+a-fu-y]\d{3}[0-9a-y]\b/i';
+
     private const HEX_TOKEN_RE = '/\b[0-9a-f]{32,}\b/i';
 
     private const OPAQUE_TOKEN_RE = '/\b(?=[a-z0-9_-]*\d)[a-z0-9_-]{20,}\b/i';
 
-    private const PHONE_OR_LONG_ID_RE = '/(?<!\w)(?:\+?\d[\d\s().-]{6,}\d|\d{7,})(?!\w)/';
+    /**
+     * Phone numbers and 7+ digit IDs without matching ISO dates (2026-12-09)
+     * or year ranges (2024-2026).
+     */
+    private const PHONE_RE = '/(?<!\w)(?:\+\d{1,3}[\s.-]?(?:\(?\d{1,4}\)?[\s.-]?){2,}\d{2,}|0\d{1,3}[\s.-]\d{3,4}[\s.-]?\d{3,4})(?!\w)/';
+
+    private const LONG_DIGITS_RE = '/(?<!\w)\d{7,}(?!\w)/';
 
     private const OPAQUE_PATH_SEGMENT_RE = '/^(?=[a-z0-9_-]*\d)[a-z0-9_-]{20,}$|^[0-9a-f]{32,}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|@|%40/i';
 
@@ -38,9 +48,11 @@ final class Scrub
         $clean = mb_strtolower($clean, 'UTF-8');
         $clean = (string) preg_replace(self::EMAIL_RE, '[email]', $clean);
         $clean = (string) preg_replace(self::UUID_RE, '[id]', $clean);
+        $clean = (string) preg_replace(self::FI_HETU_RE, '[id]', $clean);
         $clean = (string) preg_replace(self::HEX_TOKEN_RE, '[token]', $clean);
         $clean = (string) preg_replace(self::OPAQUE_TOKEN_RE, '[token]', $clean);
-        $clean = (string) preg_replace(self::PHONE_OR_LONG_ID_RE, '[id]', $clean);
+        $clean = (string) preg_replace(self::PHONE_RE, '[id]', $clean);
+        $clean = (string) preg_replace(self::LONG_DIGITS_RE, '[id]', $clean);
         $clean = self::collapseWhitespace($clean);
 
         return mb_substr($clean, 0, self::MAX_QUERY_LENGTH, 'UTF-8');
@@ -69,10 +81,19 @@ final class Scrub
             if ($seg === '') {
                 return '';
             }
-            if (preg_match(self::OPAQUE_PATH_SEGMENT_RE, $seg) === 1) {
+            $decoded = rawurldecode($seg);
+            if (
+                preg_match(self::OPAQUE_PATH_SEGMENT_RE, $decoded) === 1
+                || preg_match(self::EMAIL_RE, $decoded) === 1
+            ) {
                 return ':token';
             }
-            if (preg_match(self::LONG_NUMERIC_SEGMENT_RE, $seg) === 1) {
+            if (
+                preg_match(self::LONG_NUMERIC_SEGMENT_RE, $decoded) === 1
+                || preg_match(self::FI_HETU_RE, $decoded) === 1
+                || preg_match(self::PHONE_RE, $decoded) === 1
+                || preg_match(self::LONG_DIGITS_RE, $decoded) === 1
+            ) {
                 return ':id';
             }
 
@@ -81,7 +102,7 @@ final class Scrub
 
         $normalized = implode('/', $masked);
 
-        return substr($normalized, 0, self::MAX_PATH_LENGTH);
+        return mb_strcut($normalized, 0, self::MAX_PATH_LENGTH, 'UTF-8');
     }
 
     public static function label(string $raw, int $maxLength = 120): string

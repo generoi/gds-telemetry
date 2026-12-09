@@ -20,4 +20,10 @@ if (file_exists(__DIR__.'/vendor/autoload.php')) {
     require_once __DIR__.'/vendor/autoload.php';
 }
 
-Plugin::boot();
+// Defer boot to `plugins_loaded` so regular plugins and themes can hook
+// `gds/telemetry/collectors` and `gds/telemetry/provider` before registration.
+if (did_action('plugins_loaded')) {
+    Plugin::boot();
+} else {
+    add_action('plugins_loaded', [Plugin::class, 'boot']);
+}

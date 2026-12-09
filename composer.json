@@ -25,7 +25,7 @@
         "php": ">=8.4"
     },
     "require-dev": {
-        "generoi/gds-llms": "dev-feat/search-handled-action",
+        "generoi/gds-llms": "dev-master",
         "generoi/gravityforms": "^2.0 || ^3.0",
         "laravel/pint": "^1.17",
         "phpstan/phpstan": "^2.2",

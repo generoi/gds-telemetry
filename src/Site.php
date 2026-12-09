@@ -4,7 +4,11 @@ namespace GeneroWP\Telemetry;
 
 final class Site
 {
-    private const BOT_UA_RE = '/\b(?:bot|crawler|spider|slurp|mediapartners|facebookexternalhit|meta-externalagent|gptbot|claudebot|oai-searchbot|perplexitybot|applebot|amazonbot|bytespider|ahrefsbot|semrushbot|bingpreview|headlesschrome|lighthouse|pingdom|uptimerobot|curl|wget|python-requests|go-http-client|scrapy)\b/i';
+    /**
+     * Substring match for automated crawlers/monitors/HTTP clients so human
+     * `/?s=` site search is not polluted by bot probes.
+     */
+    private const BOT_UA_RE = '/(?:bot|crawl|spider|slurp|mediapartners|facebookexternalhit|meta-externalagent|bingpreview|headlesschrome|lighthouse|pingdom|uptimerobot|curl\/|wget\/|python-requests|go-http-client|scrapy)/i';
 
     public static function siteUrl(): string
     {
@@ -35,13 +39,34 @@ final class Site
         return '';
     }
 
+    public static function postLanguage(int $postId): string
+    {
+        if ($postId <= 0) {
+            return '';
+        }
+
+        if (function_exists('pll_get_post_language')) {
+            $lang = pll_get_post_language($postId, 'slug');
+            if (is_string($lang) && $lang !== '') {
+                return Scrub::lang($lang);
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Empty User-Agent headers and known crawler signatures are treated as bots
+     * for human site-search attribution.
+     */
     public static function isBotRequest(?string $userAgent = null): bool
     {
         $ua = $userAgent ?? (isset($_SERVER['HTTP_USER_AGENT']) && is_string($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : '');
-        if ($ua === '') {
-            return false;
+        $trimmed = trim($ua);
+        if ($trimmed === '') {
+            return true;
         }
 
-        return preg_match(self::BOT_UA_RE, $ua) === 1;
+        return preg_match(self::BOT_UA_RE, $trimmed) === 1;
     }
 }

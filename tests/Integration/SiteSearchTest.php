@@ -4,6 +4,7 @@ namespace GeneroWP\Telemetry\Tests\Integration;
 
 use GeneroWP\Telemetry\Collectors\SiteSearchCollector;
 use GeneroWP\Telemetry\Plugin;
+use GeneroWP\Telemetry\Site;
 use GeneroWP\Telemetry\Tests\Support\TestCase;
 
 /**
@@ -34,10 +35,21 @@ class SiteSearchTest extends TestCase
         $this->go_to('/?s=Calibration&paged=2');
         do_action('template_redirect');
 
-        // Bot user agents are skipped on human site search.
-        $_SERVER['HTTP_USER_AGENT'] = 'Mozilla/5.0 (compatible; GPTBot/1.0)';
-        $this->go_to('/?s=Calibration');
-        do_action('template_redirect');
+        // Major crawlers and empty User-Agents are skipped on human site search.
+        foreach ([
+            'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+            'Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)',
+            'Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)',
+            'Mozilla/5.0 (compatible; Baiduspider/2.0; +http://www.baidu.com/search/spider.html)',
+            'DuckDuckBot/1.1; (+http://duckduckgo.com/duckduckbot.html)',
+            'Mozilla/5.0 (compatible; GPTBot/1.0)',
+            '',
+        ] as $botUa) {
+            $this->assertTrue(Site::isBotRequest($botUa), "Expected bot UA: {$botUa}");
+            $_SERVER['HTTP_USER_AGENT'] = $botUa;
+            $this->go_to('/?s=Calibration');
+            do_action('template_redirect');
+        }
 
         $pending = Plugin::store()->pending();
         $this->assertCount(2, $pending);
@@ -62,11 +74,11 @@ class SiteSearchTest extends TestCase
     {
         $_SERVER['HTTP_USER_AGENT'] = 'Mozilla/5.0';
 
-        $this->go_to('/?s='.rawurlencode('invoice jane@example.com 987654321'));
+        $this->go_to('/?s='.rawurlencode('invoice jane@example.com 987654321 131052-308T'));
         do_action('template_redirect');
 
         $pending = Plugin::store()->pending();
         $this->assertCount(1, $pending);
-        $this->assertSame('invoice [email] [id]', $pending[0]['dims']['query']);
+        $this->assertSame('invoice [email] [id] [id]', $pending[0]['dims']['query']);
     }
 }

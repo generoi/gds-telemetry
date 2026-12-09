@@ -9,9 +9,10 @@ composer require generoi/gds-telemetry
 ## Design
 
 - **Zero overhead when unconfigured:** if no provider is configured (no env vars / no `gds/telemetry/provider` filter), nothing writes to the database and no table is created.
-- **No Redis required, no `wp_options` bloat:** aggregates into one tiny `{prefix}gds_telemetry_daily` table via `INSERT ... ON DUPLICATE KEY UPDATE` (capped at 500 distinct queries/day/metric with overflow rolled into `:other`).
-- **Idempotent hourly batch flush:** WP-Cron (`gds_telemetry_flush`) sends pending daily totals once per hour in batches of 500 (visiting every sub-site on multisite) and prunes old rows automatically. Re-incremented buckets reset `flushed_at = NULL` so the receiving side can safely upsert by `(day, metric, dim_hash)`.
-- **Privacy by construction:** aggregate counts only — no visitor IPs, no user IDs, no form field values. Search queries and paths scrub emails, phone numbers, UUIDs, long numeric IDs, query strings, and opaque tokens before storage.
+- **No Redis required, no `wp_options` bloat:** aggregates into one tiny `{prefix}gds_telemetry_daily` table (UTC day boundaries, matching Aktio/Cloudflare daily partitions) with a 500-row/day cap per metric (rolling overflow `query` or `path` dimensions into `:other`).
+- **Idempotent hourly batch flush:** WP-Cron (`gds_telemetry_flush`, only scheduled when configured) acquires a MySQL advisory lock (`GET_LOCK`), sends pending daily totals once per hour in batches of 500 (visiting every sub-site in the current network on multisite, aborting early if the shared endpoint is down), and prunes old rows automatically. Re-incremented buckets reset `flushed_at = NULL` and include `updated_at` so receivers can safely upsert by `(day, metric, dim_hash)`.
+- **Privacy by construction:** aggregate counts only — no visitor IPs, no user IDs, no form field values. Search queries and paths scrub emails, phone numbers, Finnish personal IDs (HETU), UUIDs, long numeric IDs, query strings, and opaque tokens before storage.
+- **Page-cache note:** `SiteSearchCollector` runs on `template_redirect`, so `/?s=` requests served from a full-page cache bypass WordPress and are not counted (most Kinsta/Bedrock setups bypass page cache on `?s=` queries).
 
 ## Collectors
 

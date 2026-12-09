@@ -4,7 +4,9 @@ namespace GeneroWP\Telemetry\Tests\Plugins;
 
 use GeneroWP\Llms\Search\Endpoint as LlmsSearch;
 use GeneroWP\Telemetry\Collectors\AgentSearchCollector;
+use GeneroWP\Telemetry\Collectors\GravityFormsCollector;
 use GeneroWP\Telemetry\Plugin;
+use GeneroWP\Telemetry\Site;
 use GeneroWP\Telemetry\Tests\Support\TestCase;
 
 /**
@@ -42,7 +44,7 @@ class PolylangTest extends TestCase
         $model->clean_languages_cache();
     }
 
-    public function test_tags_agent_search_with_real_polylang_language(): void
+    public function test_tags_agent_search_and_form_submission_with_real_polylang_language(): void
     {
         $enPost = self::factory()->post->create([
             'post_title' => 'Water Pump Guide',
@@ -57,14 +59,39 @@ class PolylangTest extends TestCase
         pll_set_post_language($fiPost, 'fi');
         pll_save_post_translations(['en' => $enPost, 'fi' => $fiPost]);
 
+        $this->assertSame('fi', Site::postLanguage($fiPost));
+        $this->assertSame('en', Site::postLanguage($enPost));
+
         (new LlmsSearch)->handle(['q' => 'Pump guide', 'lang' => 'fi']);
 
+        // Form submitted on the Finnish post resolves `fi` from source_url even
+        // when global Polylang current language isn't set (e.g. AJAX/REST).
+        $formId = $this->createForm('Yhteydenotto');
+        $fiUrl = get_permalink($fiPost);
+        $sourceFilter = static fn (array $entry): array => array_merge($entry, ['source_url' => $fiUrl]);
+        add_filter('gform_entry_post_save', $sourceFilter, 10);
+
+        try {
+            \GFAPI::submit_form($formId, ['input_1' => 'Matti']);
+            unset(\GFFormDisplay::$submission[$formId]);
+        } finally {
+            remove_filter('gform_entry_post_save', $sourceFilter, 10);
+        }
+
         $pending = Plugin::store()->pending();
-        $this->assertCount(1, $pending);
-        $this->assertSame(AgentSearchCollector::METRIC, $pending[0]['metric']);
-        $this->assertSame('fi', $pending[0]['dims']['lang']);
-        $this->assertSame(1, $pending[0]['count']);
-        $this->assertSame(1.0, $pending[0]['sum_value']);
-        $this->assertSame(0, $pending[0]['dims']['zero_result']);
+        $this->assertCount(2, $pending);
+
+        $byMetric = [];
+        foreach ($pending as $row) {
+            $byMetric[$row['metric']] = $row;
+        }
+
+        $this->assertSame('fi', $byMetric[AgentSearchCollector::METRIC]['dims']['lang']);
+        $this->assertSame(1, $byMetric[AgentSearchCollector::METRIC]['count']);
+        $this->assertSame(1.0, $byMetric[AgentSearchCollector::METRIC]['sum_value']);
+        $this->assertSame(0, $byMetric[AgentSearchCollector::METRIC]['dims']['zero_result']);
+
+        $this->assertSame('fi', $byMetric[GravityFormsCollector::METRIC]['dims']['lang']);
+        $this->assertSame(1, $byMetric[GravityFormsCollector::METRIC]['count']);
     }
 }

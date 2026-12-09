@@ -31,7 +31,15 @@ final class AktioProvider implements Provider
         $endpoint = $this->endpoint();
         $token = $this->token();
 
-        return $endpoint !== '' && $token !== '' && (bool) preg_match('#^https?://#i', $endpoint);
+        if ($endpoint === '' || $token === '') {
+            return false;
+        }
+
+        if (preg_match('#^https://#i', $endpoint) === 1) {
+            return true;
+        }
+
+        return preg_match('#^http://(?:localhost|127\.0\.0\.1)(?::\d+)?/#i', $endpoint) === 1;
     }
 
     public function send(array $rows, array $context): bool

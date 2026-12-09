@@ -5,19 +5,26 @@ namespace GeneroWP\Telemetry;
 /**
  * Daily aggregate bucket store backed by a single site table (`{prefix}gds_telemetry_daily`).
  *
- * Works identically with or without external object caching (Redis/Memcached),
- * never writes to wp_options on the request path, and caps per-day query
- * cardinality so spammy `?s=` traffic cannot bloat the database.
+ * Days are stored in UTC (`gmdate('Y-m-d')`) to align with Aktio/CDN daily
+ * partitions. Works identically with or without external object caching, never
+ * writes to wp_options on the request path, and enforces a per-day row cap on
+ * every metric so spam traffic cannot bloat the database.
  */
 final class Store
 {
-    public const DB_VERSION = '1';
+    public const DB_VERSION = '2';
 
     public const DB_VERSION_OPTION = 'gds_telemetry_db_version';
 
     public const TABLE_SUFFIX = 'gds_telemetry_daily';
 
-    public const OVERFLOW_QUERY = ':other';
+    public const OVERFLOW_VALUE = ':other';
+
+    /** @deprecated Use OVERFLOW_VALUE. */
+    public const OVERFLOW_QUERY = self::OVERFLOW_VALUE;
+
+    /** Dimensions rolled into `:other` once a metric hits its daily row cap. */
+    private const UNBOUNDED_DIMS = ['query', 'path'];
 
     /**
      * Per-blog schema-checked cache so each request does at most one check.
@@ -40,7 +47,7 @@ final class Store
             return;
         }
 
-        if (get_option(self::DB_VERSION_OPTION) === self::DB_VERSION && $this->tableExists()) {
+        if (get_option(self::DB_VERSION_OPTION) === self::DB_VERSION) {
             $this->ensuredBlogs[$blogId] = true;
 
             return;
@@ -56,7 +63,7 @@ final class Store
             day date NOT NULL,
             metric varchar(48) NOT NULL,
             dim_hash char(32) NOT NULL,
-            dims longtext NOT NULL,
+            dims varchar(1024) NOT NULL,
             count bigint(20) unsigned NOT NULL DEFAULT 0,
             sum_value double NOT NULL DEFAULT 0,
             updated_at datetime NOT NULL,
@@ -67,7 +74,8 @@ final class Store
 
         dbDelta($sql);
 
-        update_option(self::DB_VERSION_OPTION, self::DB_VERSION, false);
+        // Autoloaded (tiny option) so hot-path ensureTable() costs zero queries.
+        update_option(self::DB_VERSION_OPTION, self::DB_VERSION, true);
         $this->ensuredBlogs[$blogId] = true;
     }
 
@@ -77,13 +85,13 @@ final class Store
         $table = $this->tableName();
 
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-        $found = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table));
+        $found = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table)));
 
         return $found === $table;
     }
 
     /**
-     * Increment a daily aggregate bucket.
+     * Increment a daily aggregate bucket (UTC day).
      *
      * @param  array<string, scalar>  $dims
      */
@@ -95,7 +103,12 @@ final class Store
         ?string $day = null,
         ?string $now = null,
     ): bool {
+        $metric = substr(trim($metric), 0, 48);
         if ($metric === '' || $count <= 0) {
+            return false;
+        }
+
+        if ($day !== null && preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) !== 1) {
             return false;
         }
 
@@ -110,20 +123,38 @@ final class Store
         $json = self::encodeDims($canonical);
         $hash = md5($json);
 
-        // Enforce per-day cardinality cap for query-bearing metrics so a bot
-        // spraying random `?s=` or `?q=` values rolls up into `:other`.
-        if (
-            isset($canonical['query'])
-            && is_string($canonical['query'])
-            && $canonical['query'] !== ''
-            && $canonical['query'] !== self::OVERFLOW_QUERY
-        ) {
-            $cap = Config::cardinalityCap($metric);
-            if (! $this->bucketExists($day, $metric, $hash) && $this->dayMetricCount($day, $metric) >= $cap) {
-                $canonical['query'] = self::OVERFLOW_QUERY;
-                $json = self::encodeDims($canonical);
-                $hash = md5($json);
+        // Fast path: if this exact bucket already exists, increment in 1 query.
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $updated = $wpdb->query($wpdb->prepare(
+            "UPDATE {$table}
+             SET count = count + %d,
+                 sum_value = sum_value + %f,
+                 updated_at = %s,
+                 flushed_at = NULL
+             WHERE day = %s AND metric = %s AND dim_hash = %s",
+            $count,
+            $sumValue,
+            $now,
+            $day,
+            $metric,
+            $hash,
+        ));
+
+        if ($updated === 1) {
+            return true;
+        }
+
+        // New bucket: enforce the per-day row cap for every metric so spam on
+        // query strings, form paths, or custom dimensions cannot bloat the DB.
+        $cap = Config::cardinalityCap($metric);
+        if ($this->dayMetricCount($day, $metric) >= $cap) {
+            $rolled = self::rollIntoOverflow($canonical);
+            if ($rolled === null) {
+                return false;
             }
+            $canonical = self::canonicalizeDims($rolled);
+            $json = self::encodeDims($canonical);
+            $hash = md5($json);
         }
 
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
@@ -136,7 +167,7 @@ final class Store
                 updated_at = VALUES(updated_at),
                 flushed_at = NULL",
             $day,
-            substr($metric, 0, 48),
+            $metric,
             $hash,
             $json,
             $count,
@@ -202,9 +233,10 @@ final class Store
     }
 
     /**
-     * Mark rows as flushed only if they were not incremented again after reading.
+     * Mark rows as flushed only if their exact `count` snapshot has not changed
+     * since `pending()` read them (safe even for same-second increments).
      *
-     * @param  list<array{day: string, metric: string, dim_hash: string, updated_at: string}>  $rows
+     * @param  list<array{day: string, metric: string, dim_hash: string, count: int, updated_at?: string}>  $rows
      */
     public function markFlushed(array $rows, ?string $flushedAt = null): int
     {
@@ -222,12 +254,12 @@ final class Store
             $updated = $wpdb->query($wpdb->prepare(
                 "UPDATE {$table}
                  SET flushed_at = %s
-                 WHERE day = %s AND metric = %s AND dim_hash = %s AND updated_at <= %s",
+                 WHERE day = %s AND metric = %s AND dim_hash = %s AND count = %d",
                 $flushedAt,
                 $row['day'],
                 $row['metric'],
                 $row['dim_hash'],
-                $row['updated_at'],
+                $row['count'],
             ));
             if (is_int($updated)) {
                 $marked += $updated;
@@ -268,22 +300,6 @@ final class Store
         $this->ensuredBlogs = [];
     }
 
-    private function bucketExists(string $day, string $metric, string $hash): bool
-    {
-        global $wpdb;
-        $table = $this->tableName();
-
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-        $found = $wpdb->get_var($wpdb->prepare(
-            "SELECT 1 FROM {$table} WHERE day = %s AND metric = %s AND dim_hash = %s LIMIT 1",
-            $day,
-            $metric,
-            $hash,
-        ));
-
-        return $found !== null;
-    }
-
     private function dayMetricCount(string $day, string $metric): int
     {
         global $wpdb;
@@ -297,6 +313,26 @@ final class Store
         ));
 
         return (int) $count;
+    }
+
+    /**
+     * Roll unbounded dimensions (`query`, `path`) into `:other`. Returns null
+     * when no unbounded dimension exists and the metric is already at cap.
+     *
+     * @param  array<string, scalar>  $dims
+     * @return array<string, scalar>|null
+     */
+    private static function rollIntoOverflow(array $dims): ?array
+    {
+        $changed = false;
+        foreach (self::UNBOUNDED_DIMS as $key) {
+            if (isset($dims[$key]) && is_string($dims[$key]) && $dims[$key] !== '' && $dims[$key] !== self::OVERFLOW_VALUE) {
+                $dims[$key] = self::OVERFLOW_VALUE;
+                $changed = true;
+            }
+        }
+
+        return $changed ? $dims : null;
     }
 
     /**
